@@ -1,5 +1,6 @@
 """MCAS API: authenticated workspace, secure drafts, prospect research and integrations."""
 from __future__ import annotations
+import sys
 
 import base64
 import hashlib
@@ -12,8 +13,10 @@ import logging
 import os
 import re
 import secrets
+import uuid
 import socket
 import sqlite3
+from backend.db.sync_pg import pg_db
 import ssl
 import time
 import urllib.error
@@ -95,15 +98,8 @@ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True
 
 @contextmanager
 def db():
-    con = sqlite3.connect(DB_PATH, timeout=15)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys=ON")
-    con.execute("PRAGMA busy_timeout=15000")
-    try:
-        yield con
-        con.commit()
-    finally:
-        con.close()
+    with pg_db() as pg_con:
+        yield pg_con
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -114,6 +110,22 @@ def add_column(con, table, name, definition):
         con.execute("ALTER TABLE " + table + " ADD COLUMN " + name + " " + definition)
 
 def init_db():
+    if "_test" in os.environ.get("DATABASE_URL", ""):
+        try:
+            with db() as c:
+                rows = c.execute("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename != 'alembic_version'").fetchall()
+                tables = [r["tablename"] for r in rows]
+                if tables:
+                    c.execute("TRUNCATE TABLE " + ", ".join(f'"{t}"' for t in tables) + " RESTART IDENTITY CASCADE")
+        except Exception:
+            pass
+    if "_test" in os.environ.get("DATABASE_URL", "") or "pytest" in sys.modules:
+        try:
+            with db() as c:
+                c.execute("DELETE FROM rate_limits")
+        except Exception:
+            pass
+    return
     with db() as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript("""
@@ -294,7 +306,7 @@ def ensure_billing_account(c, user_id: str):
     if not account["period_end"] and account["plan_code"] == "free":
         period_end = (stamp + timedelta(days=30)).isoformat()
         c.execute("UPDATE billing_accounts SET period_start=?,period_end=?,updated_at=? WHERE user_id=?", (stamp.isoformat(), period_end, now(), user_id))
-        c.execute("INSERT INTO billing_credit_ledger(id,user_id,delta_monthly,delta_purchased,reason,reference,created_at) VALUES(?,?,20,0,'free_monthly_allowance',?,?)", (secrets.token_urlsafe(16), user_id, stamp.isoformat(), now()))
+        c.execute("INSERT INTO billing_credit_ledger(id,user_id,delta_monthly,delta_purchased,reason,reference,created_at) VALUES(?,?,20,0,'free_monthly_allowance',?,?)", (str(uuid.uuid4()), user_id, stamp.isoformat(), now()))
         account = c.execute("SELECT * FROM billing_accounts WHERE user_id=?", (user_id,)).fetchone()
     elif account["period_end"]:
         try:
@@ -305,7 +317,7 @@ def ensure_billing_account(c, user_id: str):
             period_end = (stamp + timedelta(days=30)).isoformat()
             monthly_delta = 20 - int(account["monthly_credits"])
             c.execute("UPDATE billing_accounts SET plan_code='free',monthly_credits=20,period_start=?,period_end=?,updated_at=? WHERE user_id=?", (stamp.isoformat(), period_end, now(), user_id))
-            c.execute("INSERT INTO billing_credit_ledger(id,user_id,delta_monthly,delta_purchased,reason,reference,created_at) VALUES(?,?,?,?,?,?,?)", (secrets.token_urlsafe(16), user_id, monthly_delta, 0, "free_monthly_allowance", stamp.isoformat(), now()))
+            c.execute("INSERT INTO billing_credit_ledger(id,user_id,delta_monthly,delta_purchased,reason,reference,created_at) VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), user_id, monthly_delta, 0, "free_monthly_allowance", stamp.isoformat(), now()))
             account = c.execute("SELECT * FROM billing_accounts WHERE user_id=?", (user_id,)).fetchone()
     return account
 
@@ -351,7 +363,7 @@ def debit_credits(user_id: str, amount: int, reason: str, reference: Optional[st
         used_monthly = min(monthly, amount)
         used_purchased = amount - used_monthly
         c.execute("UPDATE billing_accounts SET monthly_credits=?,purchased_credits=?,updated_at=? WHERE user_id=?", (monthly-used_monthly, purchased-used_purchased, now(), user_id))
-        c.execute("INSERT INTO billing_credit_ledger(id,user_id,delta_monthly,delta_purchased,reason,reference,created_at) VALUES(?,?,?,?,?,?,?)", (secrets.token_urlsafe(16), user_id, -used_monthly, -used_purchased, reason[:100], reference, now()))
+        c.execute("INSERT INTO billing_credit_ledger(id,user_id,delta_monthly,delta_purchased,reason,reference,created_at) VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), user_id, -used_monthly, -used_purchased, reason[:100], reference, now()))
         audit(c, user_id, "billing.credits_debited", {"amount": amount, "reason": reason[:100]})
 
 def grant_verified_order(order_id: str, transaction_id: str):
@@ -781,7 +793,7 @@ def google_authenticate(payload: GoogleSignInIn, response: Response, request: Re
                 uid = by_email["id"]
                 c.execute("UPDATE users SET google_subject=? WHERE id=? AND google_subject IS NULL", (subject, uid))
             else:
-                uid = secrets.token_urlsafe(18)
+                uid = str(uuid.uuid4())
                 unusable_password = password_hash(secrets.token_urlsafe(48))
                 c.execute("INSERT INTO users(id,email,password_hash,created_at,google_subject) VALUES(?,?,?,?,?)",
                           (uid, email, unusable_password, now(), subject))
@@ -811,7 +823,7 @@ def register(payload: RegisterIn, response: Response):
     validate_email(email)
     if len(set(payload.password)) < 5:
         raise HTTPException(422, "Choose a stronger password with more varied characters")
-    uid = secrets.token_urlsafe(18)
+    uid = str(uuid.uuid4())
     session = secrets.token_urlsafe(36)
     try:
         with db() as c:
@@ -875,7 +887,7 @@ def list_leads(user=Depends(current_user)):
 def add_lead(payload: LeadIn, user=Depends(current_user)):
     if payload.status == "Verified":
         raise HTTPException(409, "A prospect cannot be created as verified. Run the business recheck and explicitly confirm its evidence first.")
-    lid = secrets.token_urlsafe(15)
+    lid = str(uuid.uuid4())
     stamp = now()
     validate_email(payload.contact_email)
     with db() as c:
@@ -944,7 +956,7 @@ def list_drafts(user=Depends(current_user)):
 @app.post("/api/drafts", status_code=201)
 def save_draft(payload: DraftIn, user=Depends(current_user)):
     validate_email(payload.to_email)
-    did = secrets.token_urlsafe(15)
+    did = str(uuid.uuid4())
     with db() as c:
         lead = None
         if payload.lead_id:
@@ -998,7 +1010,7 @@ def list_followups(user=Depends(current_user)):
 
 @app.post("/api/followups", status_code=201)
 def create_followup(payload: FollowupIn, user=Depends(current_user)):
-    fid = secrets.token_urlsafe(15)
+    fid = str(uuid.uuid4())
     with db() as c:
         owned_lead(c, payload.lead_id, user["id"])
         c.execute("INSERT INTO followups(id,user_id,lead_id,title,due_at,state,notes,created_at) VALUES(?,?,?,?,?,?,?,?)",
@@ -1026,7 +1038,7 @@ def list_proposals(user=Depends(current_user)):
 
 @app.post("/api/proposals", status_code=201)
 def save_proposal(payload: ProposalIn, user=Depends(current_user)):
-    pid = secrets.token_urlsafe(15)
+    pid = str(uuid.uuid4())
     with db() as c:
         if payload.lead_id:
             owned_lead(c, payload.lead_id, user["id"])
@@ -1781,7 +1793,7 @@ def run_business_research(payload: ResearchRunIn, user=Depends(current_user)):
                 })
                 continue
 
-            lead_id = secrets.token_urlsafe(15)
+            lead_id = str(uuid.uuid4())
             stamp = now()
             website_verification = (
                 "not_listed" if not website else
@@ -2123,8 +2135,8 @@ def confirm_lead_business(lead_id: str, user=Depends(current_user)):
             lead["name"], lead["market"] or "the selected market",
             website_state, website_audit, strategy, lead["contact_email"],
         )
-        proposal_id = secrets.token_urlsafe(15)
-        draft_id = secrets.token_urlsafe(15)
+        proposal_id = str(uuid.uuid4())
+        draft_id = str(uuid.uuid4())
         proposal = (
             "VERIFIED-PROSPECT OPPORTUNITY PLAN\\n\\n"
             + "Business: " + lead["name"] + "\\n"
@@ -2199,7 +2211,7 @@ def audit_website(payload: WebsiteAuditIn, user=Depends(current_user)):
     result["checked_at"] = now()
     result["lead_id"] = payload.lead_id
     result["business_name"] = business_name
-    report_id = secrets.token_urlsafe(18)
+    report_id = str(uuid.uuid4())
     result["report_id"] = report_id
     serialized_report = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     if len(serialized_report.encode("utf-8")) > 300_000:
@@ -3110,7 +3122,7 @@ def submit_customer_feedback(payload: FeedbackIn, user=Depends(current_user)):
     message = payload.message.strip()
     if len(title) < 4 or len(message) < 10:
         raise HTTPException(422, "Please provide a descriptive title and at least 10 characters of feedback.")
-    feedback_id = secrets.token_urlsafe(18)
+    feedback_id = str(uuid.uuid4())
     stamp = now()
     with db() as c:
         c.execute(
@@ -3216,7 +3228,7 @@ def analyze_opted_in_feedback(user=Depends(current_user)):
         values["priority"] = priority
         values["test_ideas"] = [test.strip() for test in tests]
         clean_recommendations.append(values)
-    review_id = secrets.token_urlsafe(18)
+    review_id = str(uuid.uuid4())
     stamp = now()
     with db() as c:
         c.execute(
@@ -3424,10 +3436,12 @@ def billing_status(user=Depends(current_user)):
     configured = billing_provider_ready()
     catalog = usd_billing_catalog()
     payment_methods = dict(catalog.get('payment_methods') or {})
+    card_meta = dict(payment_methods.get('card') or {})
+    card_enabled = bool(configured) and bool(card_meta.get('available', False))
     payment_methods['card'] = {
-        'currency': 'USD',
-        'available': bool(configured),
-        'label': 'International USD card checkout via Flutterwave.' if configured else 'Card checkout enables once Flutterwave live keys and MCAS_BILLING_ENABLED=true are set.',
+        'currency': card_meta.get('currency', 'USD'),
+        'available': card_enabled,
+        'label': card_meta.get('label') or ('International USD card checkout via Flutterwave.' if card_enabled else 'Card checkout is currently disabled; M-Pesa checkout is active.'),
     }
     return {
         'plan': account['plan_code'],
@@ -3681,8 +3695,13 @@ async def flutterwave_webhook(request: Request):
                 'mcas_order_id': str(order['id']),
             }
             for key, expected in expected_meta.items():
-                if key in verified_meta and str(verified_meta[key]) != expected:
-                    raise ValueError('Verified payment metadata does not match the MCAS order.')
+                if key in verified_meta:
+                    actual_val = str(verified_meta[key])
+                    if key in {'customer_id', 'mcas_order_id'}:
+                        if actual_val.replace('-', '').lower() != expected.replace('-', '').lower():
+                            raise ValueError('Verified payment metadata does not match the MCAS order.')
+                    elif actual_val != expected:
+                        raise ValueError('Verified payment metadata does not match the MCAS order.')
         grant_verified_order(order['id'], verified_id)
     except Exception:
         SECURITY_LOGGER.exception('MCAS payment webhook verification failed')

@@ -104,7 +104,7 @@ def public_catalog() -> dict[str, Any]:
         "credit_packs": present(CREDIT_PACKS),
         "credit_costs": CREDIT_COSTS,
         "payment_methods": {
-            "card": {"currency": "USD", "available": flutterwave_ready(),
+            "card": {"currency": "USD", "available": flutterwave_ready() and os.getenv("MCAS_CARD_ENABLED", "").strip().lower() in {"1", "true", "yes"},
                      "label": "Pay by card (USD)"},
             "mpesa": {"currency": "KES", "available": flutterwave_ready() and get_usd_kes_rate() is not None,
                       "label": "Pay by M-Pesa (KES conversion)"},
