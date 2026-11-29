@@ -25,7 +25,7 @@ services:
       - key: ADMIN_EMAILS
         value: mosleymoslinah@gmail.com,moslinahkimanzi@gmail.com
       - key: MCAS_ALLOWED_HOSTS
-        value: "*.onrender.com,localhost,127.0.0.1"
+        value: "*"
       - key: MCAS_BILLING_ENABLED
         value: "true"
       - key: MCAS_USD_KES_RATE
