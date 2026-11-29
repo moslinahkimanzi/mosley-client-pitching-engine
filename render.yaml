@@ -29,7 +29,7 @@ services:
       - key: MCAS_ALLOWED_ORIGINS
         value: https://onrender.com
       - key: MCAS_ALLOWED_HOSTS
-        value: ://onrender.com
+        value: mosley-mcas.onrender.com
       - key: MCAS_BILLING_ENABLED
         value: "true"
       - key: MCAS_USD_KES_RATE
