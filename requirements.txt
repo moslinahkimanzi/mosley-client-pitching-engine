@@ -1,6 +1,6 @@
 alembic==1.20.1
 amqp==5.4.2
-annotated-doc==0.0.6
+annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
 asyncpg==0.32.0
