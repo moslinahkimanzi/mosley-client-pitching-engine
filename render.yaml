@@ -30,6 +30,8 @@ services:
         value: https://onrender.com
       - key: MCAS_ALLOWED_HOSTS
         value: mosley-mcas.onrender.com
+      - key: MCAS_AI_ALLOWED_HOSTS
+        value: api.groq.com
       - key: MCAS_BILLING_ENABLED
         value: "true"
       - key: MCAS_USD_KES_RATE
