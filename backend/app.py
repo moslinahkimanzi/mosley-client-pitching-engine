@@ -2546,7 +2546,7 @@ def call_configured_ai(messages: list[dict], temperature: float = 0.2, max_token
         raise HTTPException(503, "AI endpoint must use the standard HTTPS port.")
     configured_hosts = {
         item.strip().lower().rstrip(".")
-        for item in os.getenv("MCAS_AI_ALLOWED_HOSTS", "").split(",") if item.strip()
+        for item in os.getenv("MCAS_AI_ALLOWED_HOSTS", "api.groq.com,api.openai.com,generativelanguage.googleapis.com").split(",") if item.strip()
     }
     if IS_PROD and not configured_hosts:
         raise HTTPException(503, "Production AI use requires an explicit MCAS_AI_ALLOWED_HOSTS allowlist.")
@@ -2603,7 +2603,7 @@ def ai_assistant(payload: AIIn, request: Request, user=Depends(current_user)):
         raise HTTPException(503, "AI endpoint must use the standard HTTPS port.")
     configured_hosts = {
         item.strip().lower().rstrip(".")
-        for item in os.getenv("MCAS_AI_ALLOWED_HOSTS", "").split(",") if item.strip()
+        for item in os.getenv("MCAS_AI_ALLOWED_HOSTS", "api.groq.com,api.openai.com,generativelanguage.googleapis.com").split(",") if item.strip()
     }
     if IS_PROD and not configured_hosts:
         raise HTTPException(503, "Production AI use requires an explicit MCAS_AI_ALLOWED_HOSTS allowlist.")
