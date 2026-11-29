@@ -652,7 +652,7 @@ class WebsiteAuditIn(BaseModel):
 
 class CompetitorIn(BaseModel):
     lead_id: str = Field(min_length=1, max_length=100)
-    industry: Literal["restaurant", "salon", "retail", "professional", "hotel", "healthcare", "education"] = "restaurant"
+    industry: Optional[str] = Field(default="auto", max_length=60)
     max_results: int = Field(default=5, ge=2, le=8)
 
 class AdminTestPlanIn(BaseModel):
@@ -2308,7 +2308,24 @@ def competitor_intelligence(payload: CompetitorIn, user=Depends(current_user)):
         raise HTTPException(422, "The selected prospect needs a market or location before competitor research.")
 
     require_credits(user["id"], credits_for_competitors(payload.max_results))
-    category = payload.industry.replace("_", " ")
+    raw_ind = (payload.industry or "").strip().lower()
+    if not raw_ind or raw_ind in {"auto", "auto-match", "match"}:
+        hint = (str(lead["industry"] if "industry" in lead.keys() else "") + " " + str(lead["name"] or "")).lower()
+        if any(w in hint for w in ("hair", "salon", "barber", "beauty", "spa", "nail")):
+            raw_ind = "salon"
+        elif any(w in hint for w in ("hotel", "lodge", "resort", "inn", "guest")):
+            raw_ind = "hotel"
+        elif any(w in hint for w in ("clinic", "hospital", "dental", "medical", "health", "pharmacy")):
+            raw_ind = "healthcare"
+        elif any(w in hint for w in ("school", "academy", "college", "university", "training")):
+            raw_ind = "education"
+        elif any(w in hint for w in ("restaurant", "cafe", "coffee", "bakery", "food", "grill", "kitchen")):
+            raw_ind = "restaurant"
+        elif any(w in hint for w in ("shop", "store", "mart", "boutique", "retail", "hardware")):
+            raw_ind = "retail"
+        else:
+            raw_ind = str(lead["industry"] if "industry" in lead.keys() and lead["industry"] else "business").strip()
+    category = raw_ind.replace("_", " ")
     query = category + " businesses in " + market
     data = serper_request("places", {
         "q": query,
