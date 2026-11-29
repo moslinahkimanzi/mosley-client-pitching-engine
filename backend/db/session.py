@@ -10,7 +10,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://mcas:password@localhost:5432/mcas")  # postgresql+asyncpg://user:pass@host:5432/db
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+asyncpg://mcas:password@localhost:5432/mcas")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgres://"):]
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgresql://"):]  # postgresql+asyncpg://user:pass@host:5432/db
 
 engine: AsyncEngine = create_async_engine(
     DATABASE_URL,
