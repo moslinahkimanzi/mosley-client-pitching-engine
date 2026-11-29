@@ -91,7 +91,14 @@ DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="MCAS API", version="1.0.0", description="Mosley Client Acquisition System")
 (BASE / "assets").mkdir(parents=True, exist_ok=True)
 app.mount("/assets", StaticFiles(directory=BASE / "assets"), name="assets")
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+class HealthCheckTrustedHostMiddleware(TrustedHostMiddleware):
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path") == "/healthz":
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+app.add_middleware(HealthCheckTrustedHostMiddleware, allowed_hosts=hosts)
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True,
                    allow_methods=["GET", "POST", "PATCH", "DELETE"],
                    allow_headers=["Content-Type", "X-CSRF-Token"])
