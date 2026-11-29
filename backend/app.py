@@ -81,7 +81,20 @@ if IS_PROD:
         raise RuntimeError("Production requires explicit MCAS_ALLOWED_ORIGINS and MCAS_ALLOWED_HOSTS values.")
     if any("*" in host.strip() or host.strip().lower() in {"localhost", "127.0.0.1", "testserver"} for host in hosts_setting.split(",")):
         raise RuntimeError("Production MCAS_ALLOWED_HOSTS must contain only explicit real application hostnames; wildcards and local hosts are forbidden.")
-origins = [x.strip() for x in (origins_setting or default_origins).split(",") if x.strip()]
+def _norm_origin(val: str) -> str:
+    val = (val or "").strip().rstrip("/")
+    if val.endswith(":443") and val.startswith("https://"):
+        val = val[:-4]
+    elif val.endswith(":80") and val.startswith("http://"):
+        val = val[:-3]
+    return val
+
+origins = [_norm_origin(x) for x in (origins_setting or default_origins).split(",") if _norm_origin(x)]
+render_ext = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip().lower()
+if render_ext:
+    render_origin = "https://" + render_ext
+    if render_origin not in origins:
+        origins.append(render_origin)
 hosts = [x.strip() for x in (hosts_setting or default_hosts).split(",") if x.strip()]
 if not origins or not hosts or any("*" in item for item in origins + hosts):
     raise RuntimeError("MCAS allowed origins and hosts must be explicit; wildcard values are not permitted.")
@@ -555,7 +568,8 @@ async def security_middleware(request: Request, call_next):
                 return Response("Request body too large", status_code=413, headers={"Cache-Control": "no-store"})
         except ValueError:
             return Response("Invalid content length", status_code=400, headers={"Cache-Control": "no-store"})
-    origin = request.headers.get("origin")
+    raw_origin = request.headers.get("origin")
+    origin = _norm_origin(raw_origin) if raw_origin else None
     unsafe = request.method in {"POST", "PATCH", "DELETE", "PUT"}
     if unsafe and origin and origin not in origins:
         log_security_event("request.origin_rejected", request)
