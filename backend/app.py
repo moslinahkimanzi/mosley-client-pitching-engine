@@ -2527,10 +2527,10 @@ def redact_feedback_text(value: str) -> str:
 def call_configured_ai(messages: list[dict], temperature: float = 0.2, max_tokens: int = 1800) -> str:
     """Call the configured OpenAI-compatible provider using the same endpoint restrictions as MCAS AI."""
     base = os.getenv("AI_API_BASE_URL", "").strip().rstrip("/")
-    if (urllib.parse.urlparse(base).hostname or "").lower() in {"groq.com", "api.groq.com"}:
+    key = os.getenv("AI_API_KEY", "").strip()
+    model = os.getenv("AI_MODEL", "").strip() or "llama-3.3-70b-versatile"
+    if "groq" in base.lower() or key.startswith("gsk_"):
         base = "https://api.groq.com/openai/v1"
-    key = os.getenv("AI_API_KEY", "")
-    model = os.getenv("AI_MODEL", "")
     if not (base and key and model):
         raise HTTPException(503, "AI is not configured. Set AI_API_BASE_URL, AI_API_KEY and AI_MODEL on the server.")
     parsed = urllib.parse.urlparse(base)
