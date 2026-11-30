@@ -2527,8 +2527,12 @@ def redact_feedback_text(value: str) -> str:
 def call_configured_ai(messages: list[dict], temperature: float = 0.2, max_tokens: int = 1800) -> str:
     """Call the configured OpenAI-compatible provider using the same endpoint restrictions as MCAS AI."""
     base = os.getenv("AI_API_BASE_URL", "").strip().rstrip("/")
-    if base.startswith("https://groq.com/"):
-        base = "https://api.groq.com/" + base[len("https://groq.com/"):]
+    if base == "https://groq.com" or base.startswith("https://groq.com/"):
+        base = "https://api.groq.com" + base[len("https://groq.com"):]
+    if base.endswith("/chat/completions"):
+        base = base[:-len("/chat/completions")].rstrip("/")
+    if base == "https://api.groq.com":
+        base = "https://api.groq.com/openai/v1"
     key = os.getenv("AI_API_KEY", "")
     model = os.getenv("AI_MODEL", "")
     if not (base and key and model):
@@ -2696,9 +2700,11 @@ def ai_assistant(payload: AIIn, request: Request, user=Depends(current_user)):
                 "The AI endpoint or selected model was not found (HTTP 404). "
                 "Check AI_API_BASE_URL and AI_MODEL. No draft was saved."
             )
+        short_detail = re.sub(r"\s+", " ", provider_detail).strip()[:220]
         raise HTTPException(
             502,
             "The AI provider returned HTTP " + str(exc.code) +
+            (f" ({short_detail})" if short_detail else "") +
             ". No draft was saved; check the provider status and configuration."
         )
     except (urllib.error.URLError, TimeoutError):
