@@ -2533,6 +2533,8 @@ def call_configured_ai(messages: list[dict], temperature: float = 0.2, max_token
         base = "https://api.groq.com/openai/v1"
     if not (base and key and model):
         raise HTTPException(503, "AI is not configured. Set AI_API_BASE_URL, AI_API_KEY and AI_MODEL on the server.")
+    if "groq" in base.lower() or key.strip().startswith("gsk_"):
+        base = "https://api.groq.com/openai/v1"
     parsed = urllib.parse.urlparse(base)
     if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise HTTPException(503, "AI_API_BASE_URL must be a valid endpoint URL without credentials, query strings or fragments.")
@@ -2592,6 +2594,8 @@ def ai_assistant(payload: AIIn, request: Request, user=Depends(current_user)):
     model = os.getenv("AI_MODEL", "")
     if not (base and key and model):
         raise HTTPException(503, "AI is not configured. Set AI_API_BASE_URL, AI_API_KEY and AI_MODEL on the server.")
+    if "groq" in base.lower() or key.strip().startswith("gsk_"):
+        base = "https://api.groq.com/openai/v1"
     parsed = urllib.parse.urlparse(base)
     if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise HTTPException(503, "AI_API_BASE_URL must be a valid endpoint URL without credentials, query strings or fragments.")
