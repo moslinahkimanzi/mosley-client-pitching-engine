@@ -2526,7 +2526,9 @@ def redact_feedback_text(value: str) -> str:
 
 def call_configured_ai(messages: list[dict], temperature: float = 0.2, max_tokens: int = 1800) -> str:
     """Call the configured OpenAI-compatible provider using the same endpoint restrictions as MCAS AI."""
-    base = os.getenv("AI_API_BASE_URL", "").rstrip("/")
+    base = os.getenv("AI_API_BASE_URL", "").strip().rstrip("/")
+    if base.startswith("https://groq.com/"):
+        base = "https://api.groq.com/" + base[len("https://groq.com/"):]
     key = os.getenv("AI_API_KEY", "")
     model = os.getenv("AI_MODEL", "")
     if not (base and key and model):
@@ -2583,7 +2585,9 @@ def call_configured_ai(messages: list[dict], temperature: float = 0.2, max_token
 @app.post("/api/assistant/draft")
 def ai_assistant(payload: AIIn, request: Request, user=Depends(current_user)):
     require_credits(user["id"], 1)
-    base = os.getenv("AI_API_BASE_URL", "").rstrip("/")
+    base = os.getenv("AI_API_BASE_URL", "").strip().rstrip("/")
+    if base.startswith("https://groq.com/"):
+        base = "https://api.groq.com/" + base[len("https://groq.com/"):]
     key = os.getenv("AI_API_KEY", "")
     model = os.getenv("AI_MODEL", "")
     if not (base and key and model):
