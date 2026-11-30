@@ -2527,11 +2527,7 @@ def redact_feedback_text(value: str) -> str:
 def call_configured_ai(messages: list[dict], temperature: float = 0.2, max_tokens: int = 1800) -> str:
     """Call the configured OpenAI-compatible provider using the same endpoint restrictions as MCAS AI."""
     base = os.getenv("AI_API_BASE_URL", "").strip().rstrip("/")
-    if base == "https://groq.com" or base.startswith("https://groq.com/"):
-        base = "https://api.groq.com" + base[len("https://groq.com"):]
-    if base.endswith("/chat/completions"):
-        base = base[:-len("/chat/completions")].rstrip("/")
-    if base == "https://api.groq.com":
+    if (urllib.parse.urlparse(base).hostname or "").lower() in {"groq.com", "api.groq.com"}:
         base = "https://api.groq.com/openai/v1"
     key = os.getenv("AI_API_KEY", "")
     model = os.getenv("AI_MODEL", "")
