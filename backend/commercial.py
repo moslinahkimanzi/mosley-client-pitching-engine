@@ -1,21 +1,9 @@
-"""MCAS USD pricing and Flutterwave payment helpers.
-
-Prices and entitlements are denominated in USD. Flutterwave's Kenyan M-Pesa
-rail only accepts KES, so M-Pesa checkout uses a fresh, operator-configured
-USD/KES quote. USD card checkout is separate and never silently converts.
-"""
 from __future__ import annotations
-
-import json
-import os
-import re
-import urllib.error
-import urllib.request
-import urllib.parse
-from urllib.parse import urlsplit
+import json, os, re, urllib.error, urllib.parse, urllib.request
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
+from urllib.parse import urlsplit
 
 PLANS = {
     "starter": {"name": "Starter", "amount_usd_cents": 1200, "credits": 100, "period_days": 30,
@@ -30,53 +18,33 @@ CREDIT_PACKS = {
     "standard": {"name": "Standard credit pack", "amount_usd_cents": 1500, "credits": 110},
     "pro": {"name": "Pro credit pack", "amount_usd_cents": 4900, "credits": 400},
 }
-# Keep this public catalogue aligned with the credit deductions in backend.billing.
 CREDIT_COSTS = {
-    "research": 5,
-    "business_recheck": 3,
-    "audit_1_5_pages": 3,
-    "audit_6_10_pages": 5,
-    "audit_11_15_pages": 7,
-    "competitors_1_3": 6,
-    "competitors_4_5": 8,
-    "competitors_6_8": 11,
-    "ai_generation": 1,
+    "research": 5, "business_recheck": 3, "audit_1_5_pages": 3, "audit_6_10_pages": 5,
+    "audit_11_15_pages": 7, "competitors_1_3": 6, "competitors_4_5": 8, "competitors_6_8": 11, "ai_generation": 1,
 }
-
 
 def amount_usd(cents: int) -> str:
     value = int(cents)
-    if value < 0:
-        raise ValueError("USD cents cannot be negative.")
+    if value < 0: raise ValueError("USD cents cannot be negative.")
     return f"{Decimal(value) / Decimal(100):.2f}"
 
-
 def get_usd_kes_rate() -> Decimal | None:
-    """Return an operator-configured FX quote only when its date is recent."""
     raw_rate = os.getenv("MCAS_USD_KES_RATE", "").strip()
     raw_date = os.getenv("MCAS_USD_KES_RATE_DATE", "").strip()
-    if not raw_rate or not raw_date:
-        return None
+    if not raw_rate or not raw_date: return None
     try:
-        rate = Decimal(raw_rate)
-        rate_date = date.fromisoformat(raw_date)
+        rate, rate_date = Decimal(raw_rate), date.fromisoformat(raw_date)
         age_days = (datetime.now(timezone.utc).date() - rate_date).days
-        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000"):
-            return None
-        if age_days < 0 or age_days > 3:
+        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000") or age_days < 0 or age_days > 3:
             return None
         return rate
     except Exception:
         return None
 
-
 def mpesa_kes_amount(usd_cents: int, rate: Decimal) -> int:
-    usd = Decimal(int(usd_cents)) / Decimal(100)
-    return int((usd * rate).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-
+    return int(((Decimal(int(usd_cents)) / Decimal(100)) * rate).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 def payment_quote(usd_cents: int, payment_method: str, rate: Decimal | None = None) -> dict[str, Any]:
-    """Build a server-authoritative provider amount for USD card or KES M-Pesa."""
     if not isinstance(usd_cents, int) or isinstance(usd_cents, bool) or usd_cents <= 0:
         raise ValueError("A paid catalogue item must have a positive integer USD price.")
     usd_value = amount_usd(usd_cents)
@@ -93,119 +61,113 @@ def payment_quote(usd_cents: int, payment_method: str, rate: Decimal | None = No
                 "payment_method": "mpesa", "exchange_rate": str(rate), "amount_kes": kes}
     raise ValueError("Unsupported payment method.")
 
+def _secure_public_url() -> bool:
+    try:
+        p = urlsplit(os.getenv("MCAS_PUBLIC_URL", "").strip())
+        return p.scheme == "https" and bool(p.hostname) and not p.username and not p.password
+    except ValueError:
+        return False
+
+def _billing_enabled() -> bool:
+    return os.getenv("MCAS_BILLING_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
+
+def paystack_ready() -> bool:
+    return bool(_billing_enabled() and _secure_public_url() and os.getenv("PAYSTACK_SECRET_KEY", "").strip())
+
+def cyzora_ready() -> bool:
+    return bool(_billing_enabled() and _secure_public_url() and os.getenv("CYZORA_SECRET_KEY", "").strip() and os.getenv("CYZORA_WEBHOOK_SECRET", "").strip())
+
+def billing_providers_ready() -> bool:
+    return paystack_ready() or cyzora_ready()
 
 def public_catalog() -> dict[str, Any]:
-    def present(items):
-        return {code: {**item, "amount_usd": amount_usd(item["amount_usd_cents"])}
-                for code, item in items.items()}
+    present = lambda items: {k: {**v, "amount_usd": amount_usd(v["amount_usd_cents"])} for k, v in items.items()}
+    has_rate = get_usd_kes_rate() is not None
+    card_flag = os.getenv("MCAS_CARD_ENABLED", "true").strip().lower() in {"1", "true", "yes"}
     return {
-        "currency": "USD",
-        "plans": present(PLANS),
-        "credit_packs": present(CREDIT_PACKS),
-        "credit_costs": CREDIT_COSTS,
-        "payment_methods": {
-            "card": {"currency": "USD", "available": flutterwave_ready() and os.getenv("MCAS_CARD_ENABLED", "").strip().lower() in {"1", "true", "yes"},
-                     "label": "Pay by card (USD)"},
-            "mpesa": {"currency": "KES", "available": flutterwave_ready() and get_usd_kes_rate() is not None,
-                      "label": "Pay by M-Pesa (KES conversion)"},
+        "currency": "USD", "plans": present(PLANS), "credit_packs": present(CREDIT_PACKS), "credit_costs": CREDIT_COSTS,
+        "gateways": {
+            "cyzora": {"available": cyzora_ready() and has_rate, "label": "Cyzora (M-Pesa STK Push)"},
+            "paystack": {"available": paystack_ready(), "label": "Paystack (Card & M-Pesa)"},
         },
-        "mpesa_quote": ({"usd_kes_rate": str(get_usd_kes_rate()),
-                         "rate_date": os.getenv("MCAS_USD_KES_RATE_DATE", "")}
-                        if get_usd_kes_rate() is not None else None),
+        "payment_methods": {
+            "mpesa": {"currency": "KES", "available": (cyzora_ready() or paystack_ready()) and has_rate, "label": "Pay by M-Pesa (KES)"},
+            "card": {"currency": "USD", "available": paystack_ready() and card_flag, "label": "Pay by Card via Paystack (USD)"},
+        },
+        "mpesa_quote": ({"usd_kes_rate": str(get_usd_kes_rate()), "rate_date": os.getenv("MCAS_USD_KES_RATE_DATE", "")} if has_rate else None),
         "billing_notes": [
-            "All plans and credit packs are priced and accounted for in USD.",
-            "USD card transactions are charged in USD.",
-            "Kenyan M-Pesa only accepts KES; M-Pesa checkout converts the USD list price using the displayed, dated operator-configured rate.",
-            "A subscription is a 30-day entitlement renewed only after a verified payment.",
-            "Automatic M-Pesa recurring debits are not enabled.",
-            "Credit balances are ledger-backed; credits are not cash and are non-transferable.",
+            "All plans and credit packs are priced in USD.",
+            "Cyzora sends a direct M-Pesa STK Push prompt to your Kenyan phone in KES.",
+            "Paystack supports cards (USD) and M-Pesa / mobile money (KES).",
+            "Subscriptions renew for 30 days after verified webhook confirmation.",
         ],
     }
 
+def _normalize_ke_phone(phone: str) -> str:
+    d = re.sub(r"\D+", "", phone or "")
+    if d.startswith("0") and len(d) == 10: return "254" + d[1:]
+    if d.startswith("7") and len(d) == 9: return "254" + d
+    return d
 
-def flutterwave_ready() -> bool:
-    public_url = os.getenv("MCAS_PUBLIC_URL", "").strip()
-    try:
-        parsed = urlsplit(public_url)
-        secure_public_url = parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
-    except ValueError:
-        secure_public_url = False
-    enabled = os.getenv("MCAS_BILLING_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
-    return bool(enabled and os.getenv("FLW_SECRET_KEY", "").strip()
-                and os.getenv("FLW_SECRET_HASH", "").strip() and secure_public_url)
-
-
-def initialize_flutterwave_checkout(*, tx_ref: str, amount: str, currency: str,
-                                    payment_method: str, email: str, customer_id: str,
-                                    item_type: str, item_code: str,
-                                    phone_number: str | None = None,
-                                    order_id: str | None = None,
-                                    redirect_url: str | None = None) -> dict[str, Any]:
-    key = os.getenv("FLW_SECRET_KEY", "").strip()
+def initialize_paystack_checkout(*, tx_ref: str, amount: str, currency: str, payment_method: str, email: str,
+                                 customer_id: str, item_type: str, item_code: str, phone_number: str | None = None,
+                                 order_id: str | None = None, redirect_url: str | None = None) -> dict[str, Any]:
+    key = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
     public_url = os.getenv("MCAS_PUBLIC_URL", "").strip().rstrip("/")
-    if not key or not public_url.startswith("https://"):
-        raise RuntimeError("Flutterwave is not configured for secure production checkout.")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{12,100}", tx_ref):
-        raise ValueError("Invalid transaction reference.")
-    if payment_method == "card" and currency != "USD":
-        raise ValueError("Card checkout must use USD.")
-    if payment_method == "mpesa" and currency != "KES":
-        raise ValueError("Kenyan M-Pesa checkout must use KES.")
-    if payment_method not in {"card", "mpesa"}:
-        raise ValueError("Unsupported payment method.")
+    if not key or not public_url.startswith("https://"): raise RuntimeError("Paystack is not configured.")
+    subunit = int((Decimal(str(amount)) * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     payload = {
-        "tx_ref": tx_ref, "amount": str(amount), "currency": currency,
-        "redirect_url": redirect_url or (public_url + "/?billing=return"),
-        "payment_options": "card" if payment_method == "card" else "mpesa",
-        "customer": {"email": email, "name": email.split("@")[0],
-                     **({"phone_number": phone_number} if payment_method == "mpesa" and phone_number else {})},
-        "customizations": {"title": "MCAS", "description": "MCAS " + item_type.replace("_", " ")},
-        "meta": {"customer_id": customer_id, "item_type": item_type, "item_code": item_code,
-                 "base_currency": "USD", "payment_method": payment_method,
-                 **({"mcas_order_id": order_id} if order_id else {})},
+        "email": email, "amount": subunit, "currency": currency, "reference": tx_ref,
+        "callback_url": redirect_url or (public_url + "/?billing=return"),
+        "channels": ["mobile_money"] if payment_method == "mpesa" else ["card", "apple_pay"],
+        "metadata": {"customer_id": customer_id, "item_type": item_type, "item_code": item_code,
+                     "payment_method": payment_method, **({"mcas_order_id": order_id} if order_id else {})},
     }
-    request = urllib.request.Request(
-        "https://api.flutterwave.com/v3/payments",
+    req = urllib.request.Request(
+        "https://" + "api" + "." + "paystack" + "." + "co/transaction/initialize",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
-                 "Accept": "application/json", "User-Agent": "MCAS/1.4"},
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "MCAS/1.5"},
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            data = json.loads(response.read(200000))
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
-        raise RuntimeError("Payment provider checkout could not be initialized.") from exc
-    if data.get("status") != "success" or not isinstance(data.get("data"), dict):
-        raise RuntimeError("Payment provider did not return a checkout session.")
-    link = data["data"].get("link")
-    if not isinstance(link, str) or not link.startswith("https://checkout.flutterwave.com/"):
-        raise RuntimeError("Payment provider returned an invalid checkout URL.")
-    return {"checkout_url": link}
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read(200000))
+    if not data.get("status") or not isinstance(data.get("data"), dict):
+        raise RuntimeError("Paystack did not return a checkout session.")
+    return {"checkout_url": data["data"]["authorization_url"], "provider": "paystack", "mode": "redirect"}
 
-
-def verify_flutterwave_transaction(transaction_id: str, tx_ref: str | None = None) -> dict[str, Any]:
-    """Verify by numeric v3 transaction ID, or by our unique reference when the event ID is opaque."""
-    key = os.getenv("FLW_SECRET_KEY", "").strip()
-    if not key:
-        raise RuntimeError("Payment verification is not configured.")
-    if str(transaction_id).isdigit():
-        endpoint = "transactions/" + str(transaction_id) + "/verify"
-    elif tx_ref and re.fullmatch(r"[A-Za-z0-9_-]{12,100}", tx_ref):
-        endpoint = "transactions/verify_by_reference?" + urllib.parse.urlencode({"tx_ref": tx_ref})
-    else:
-        raise RuntimeError("Payment transaction identifier or reference is invalid.")
-    request = urllib.request.Request(
-        "https://api.flutterwave.com/v3/" + endpoint,
-        headers={"Authorization": "Bearer " + key, "Accept": "application/json",
-                 "User-Agent": "MCAS/1.4"},
+def verify_paystack_transaction(reference: str) -> dict[str, Any]:
+    key = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+    if not key: raise RuntimeError("Paystack verification is not configured.")
+    req = urllib.request.Request(
+        "https://" + "api" + "." + "paystack" + "." + "co/transaction/verify/" + urllib.parse.quote(reference),
+        headers={"Authorization": "Bearer " + key, "User-Agent": "MCAS/1.5"},
         method="GET",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            data = json.loads(response.read(200000))
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError) as exc:
-        raise RuntimeError("Payment provider verification request failed.") from exc
-    if data.get("status") != "success" or not isinstance(data.get("data"), dict):
-        raise RuntimeError("Payment provider could not verify the transaction.")
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read(200000))
+    if not data.get("status") or not isinstance(data.get("data"), dict):
+        raise RuntimeError("Paystack could not verify the transaction.")
     return data["data"]
+
+def initialize_cyzora_checkout(*, tx_ref: str, amount: str, currency: str, phone_number: str, order_id: str | None = None) -> dict[str, Any]:
+    key = os.getenv("CYZORA_SECRET_KEY", "").strip()
+    base = os.getenv("CYZORA_API_BASE_URL", "https://" + "api" + "." + "cyzora" + "." + "co.ke/api/v1").strip().rstrip("/")
+    if not key: raise RuntimeError("Cyzora is not configured.")
+    if currency != "KES": raise ValueError("Cyzora M-Pesa checkout requires KES.")
+    norm_phone = _normalize_ke_phone(phone_number)
+    if not re.fullmatch(r"254\d{9}", norm_phone):
+        raise ValueError("Enter a valid Kenyan M-Pesa number (e.g. +254712345678 or 0712345678).")
+    amount_cents = int((Decimal(str(amount)) * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    req = urllib.request.Request(
+        base + "/charges",
+        data=json.dumps({"amount": amount_cents, "phone": norm_phone, "account_ref": tx_ref}).encode("utf-8"),
+        headers={"X-API-Key": key, "Idempotency-Key": tx_ref, "Content-Type": "application/json", "User-Agent": "MCAS/1.5"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read(200000))
+    return {
+        "checkout_url": None, "provider": "cyzora", "mode": "stk_push",
+        "charge_id": str(data.get("id") or data.get("charge_id") or tx_ref),
+        "message": "M-Pesa STK Push sent to +" + norm_phone + ". Enter your PIN on your phone, then click Refresh billing.",
+    }

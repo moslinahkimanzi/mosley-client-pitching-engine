@@ -67,8 +67,7 @@ function renderBilling(){
  $('billingPurchasedCredits').textContent=data.is_unlimited_admin?'Unlimited':Number(data.purchased_credits||0).toLocaleString();
  $('billingTotalCredits').textContent=data.is_unlimited_admin?'Unlimited':Number(data.total_credits||0).toLocaleString();
  $('billingPeriod').textContent=data.plan==='free'?(data.period_end?'Free allowance refreshes '+new Date(data.period_end).toLocaleDateString():'Free plan'):(data.period_end?'Paid through '+new Date(data.period_end).toLocaleDateString():'Paid plan period not active');
- const method='mpesa';
- if($('billingMethod'))$('billingMethod').value='mpesa';
+ const rawChoice=($('billingMethod')?.value||'cyzora:mpesa');const method=rawChoice.includes(':')?rawChoice.split(':')[1]:rawChoice;
  const methodAvailable=billingMethodAvailable(method);
  const wsCur=String(state.preferences?.currency_code||data.currency||'USD').toUpperCase();
  const wsFxRate=Number(window.MCAS_FX_RATES?.[wsCur]||0);
@@ -92,19 +91,27 @@ function renderBilling(){
  }).join('')||'<div class="empty">No payment orders yet.</div>';
  const quote=data.mpesa_quote;
  const quoteText=quote?'M-Pesa reference rate: 1 USD = '+esc(quote.usd_kes_rate)+' KES (dated '+esc(quote.rate_date)+').':'M-Pesa is unavailable until a current, dated USD/KES rate is configured.';
- const noteText=quoteText+' M-Pesa is the only payment method enabled for this launch. The final KES amount is confirmed at checkout.';
+ const noteText=quoteText+' Choose Cyzora for instant M-Pesa STK Push or Paystack for Card & M-Pesa checkout.';
  if($('billingPriceNote'))$('billingPriceNote').textContent=noteText;
  if($('billingStatus'))$('billingStatus').textContent=(data.message||'')+' '+quoteText;
  document.querySelectorAll('[data-billing-type]').forEach(button=>{button.disabled=!methodAvailable;});
 }
 async function startBillingCheckout(type,code){
- const method='mpesa',phone=$('billingPhone').value.trim();
- if(method==='mpesa'&&!phone){note('billingNotice','Enter the M-Pesa phone number, including country code.',true);return;}
+ const rawChoice=($('billingMethod')?.value||'cyzora:mpesa');
+ const [gateway,method]=rawChoice.includes(':')?rawChoice.split(':'):['cyzora',rawChoice];
+ const phone=$('billingPhone').value.trim();
+ if(method==='mpesa'&&!phone){note('billingNotice','Enter the M-Pesa phone number, including country code (e.g. +254712345678).',true);return;}
  const buttons=[...document.querySelectorAll('[data-billing-type]')];buttons.forEach(button=>button.disabled=true);
  try{
-  const result=await api('/api/billing/checkout',{method:'POST',body:JSON.stringify({item_type:type,item_code:code,payment_method:method,phone_number:method==='mpesa'?phone:null})});
-  note('billingNotice','Secure checkout created. You will be redirected to the payment provider. MCAS will activate value only after payment verification.');
-  window.location.assign(result.checkout_url);
+  const result=await api('/api/billing/checkout',{method:'POST',body:JSON.stringify({item_type:type,item_code:code,gateway,payment_method:method,phone_number:method==='mpesa'?phone:null})});
+  if(result.mode==='stk_push'||!result.checkout_url){
+   note('billingNotice',result.message||'M-Pesa STK Push sent to your phone. Enter your PIN, then click Refresh billing.');
+   buttons.forEach(button=>button.disabled=false);
+   await loadAll();
+  }else{
+   note('billingNotice','Secure Paystack checkout created. Redirecting to Paystack…');
+   window.location.assign(result.checkout_url);
+  }
  }catch(error){note('billingNotice',error.message,true);buttons.forEach(button=>button.disabled=false);}
 }
 $('billingPlanCards').addEventListener('click',event=>{const button=event.target.closest('[data-billing-type]');if(button)startBillingCheckout(button.dataset.billingType,button.dataset.billingCode);});

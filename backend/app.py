@@ -45,10 +45,9 @@ from backend.billing import PLANS as LEGACY_PLANS, CREDIT_PACKS as LEGACY_CREDIT
 from backend.commercial import (
     PLANS as USD_PLANS, CREDIT_PACKS as USD_CREDIT_PACKS,
     public_catalog as usd_billing_catalog, payment_quote as usd_payment_quote,
-    get_usd_kes_rate, flutterwave_ready as usd_flutterwave_ready,
-    initialize_flutterwave_checkout as initialize_usd_checkout,
-    verify_flutterwave_transaction as verify_usd_transaction,
+    get_usd_kes_rate, billing_providers_ready,
 )
+from backend.billing_routes import run_checkout, handle_paystack_webhook, handle_cyzora_webhook
 
 try:
     from cryptography.fernet import Fernet, InvalidToken
@@ -584,7 +583,7 @@ async def security_middleware(request: Request, call_next):
         log_security_event("request.origin_missing", request)
         return Response("Origin required", status_code=403, headers={"Cache-Control": "no-store"})
 
-    if unsafe and request.url.path not in {"/api/integrations/gmail/callback", "/api/auth/google", "/api/billing/flutterwave/webhook"}:
+    if unsafe and request.url.path not in {"/api/integrations/gmail/callback", "/api/auth/google", "/api/billing/paystack/webhook", "/api/billing/cyzora/webhook"}:
         cookie_token = request.cookies.get(CSRF_COOKIE, "")
         header_token = request.headers.get("x-csrf-token", "")
         if not cookie_token or not header_token or not hmac.compare_digest(cookie_token, header_token) or not valid_csrf(header_token):
@@ -605,7 +604,7 @@ async def security_middleware(request: Request, call_next):
         category, cap = "improvement_analysis", 3
     elif path in {"/api/research/search", "/api/research/run"}:
         category, cap = "search", 5
-    elif path == "/api/billing/flutterwave/webhook":
+    elif path in {"/api/billing/paystack/webhook", "/api/billing/cyzora/webhook"}:
         category, cap = "billing_webhook", 60
     elif path == "/api/billing/checkout":
         category, cap = "billing", 10
@@ -3462,12 +3461,13 @@ def admin_test_lab_plan(payload: AdminTestPlanIn, user=Depends(current_user)):
 class BillingCheckoutIn(BaseModel):
     item_type: Literal['subscription', 'credits']
     item_code: str = Field(min_length=2, max_length=30)
-    payment_method: Literal['mpesa'] = 'mpesa'
+    payment_method: Literal['mpesa', 'card'] = 'mpesa'
+    gateway: Optional[Literal['cyzora', 'paystack']] = None
     phone_number: Optional[str] = Field(default=None, min_length=9, max_length=20)
 
 
 def billing_provider_ready() -> bool:
-    return usd_flutterwave_ready()
+    return billing_providers_ready()
 
 
 @app.get('/api/billing/status')
@@ -3601,162 +3601,17 @@ def billing_credit_history(
 
 @app.post('/api/billing/checkout')
 def billing_checkout(payload: BillingCheckoutIn, user=Depends(current_user)):
-    catalog = USD_PLANS if payload.item_type == 'subscription' else USD_CREDIT_PACKS
-    product = catalog.get(payload.item_code)
-    if not product:
-        raise HTTPException(422, 'Choose a valid paid subscription or credit pack.')
-    if not billing_provider_ready():
-        raise HTTPException(503, 'MCAS billing is disabled until sandbox testing and merchant approval are complete.')
-    public_url = os.getenv('MCAS_PUBLIC_URL', '').strip().rstrip('/')
-    if not public_url.startswith('https://'):
-        raise HTTPException(503, 'Secure public HTTPS MCAS_PUBLIC_URL is required.')
-    if payload.payment_method == 'mpesa':
-        if not payload.phone_number:
-            raise HTTPException(422, 'Enter the M-Pesa phone number including country code.')
-        if not re.fullmatch(r'\+?\d{9,15}', payload.phone_number.strip()):
-            raise HTTPException(422, 'Enter a valid international phone number.')
-    elif payload.phone_number:
-        raise HTTPException(422, 'A phone number is accepted only for M-Pesa checkout.')
-    try:
-        rate = get_usd_kes_rate() if payload.payment_method == 'mpesa' else None
-        quote = usd_payment_quote(int(product['amount_usd_cents']), payload.payment_method, rate)
-    except ValueError as exc:
-        raise HTTPException(503 if payload.payment_method == 'mpesa' else 422, str(exc))
-    tx_ref = 'MCAS-' + secrets.token_urlsafe(18)
-    order_id, stamp = secrets.token_urlsafe(18), now()
-    with db() as c:
-        c.execute(
-            """INSERT INTO billing_orders
-            (id,user_id,tx_ref,item_type,item_code,amount_kes,currency,status,created_at,updated_at,
-             amount_usd_cents,provider_amount,provider_currency,payment_method,exchange_rate,phone_number)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (order_id, user['id'], tx_ref, payload.item_type, payload.item_code,
-             int(quote['amount_kes']), quote['provider_currency'], 'pending', stamp, stamp,
-             int(quote['base_amount_usd_cents']), str(quote['provider_amount']),
-             quote['provider_currency'], payload.payment_method, quote['exchange_rate'],
-             payload.phone_number.strip() if payload.phone_number else None)
-        )
-    try:
-        result = initialize_usd_checkout(
-            tx_ref=tx_ref, amount=str(quote['provider_amount']),
-            currency=quote['provider_currency'], payment_method=payload.payment_method,
-            email=user['email'], customer_id=user['id'], item_type=payload.item_type,
-            item_code=payload.item_code, phone_number=payload.phone_number,
-            order_id=order_id,
-            redirect_url=public_url + '/?payment_return=' + urllib.parse.quote(order_id)
-        )
-        checkout_url = result.get('checkout_url')
-        if not isinstance(checkout_url, str) or not checkout_url.startswith('https://checkout.flutterwave.com/'):
-            raise ValueError('Payment provider returned an invalid hosted checkout URL.')
-    except Exception:
-        with db() as c:
-            c.execute("UPDATE billing_orders SET status='failed',updated_at=? WHERE id=? AND status='pending'", (now(), order_id))
-        raise HTTPException(502, 'Secure payment checkout could not be initialized. No credits or subscription were granted.')
-    with db() as c:
-        c.execute('UPDATE billing_orders SET checkout_url=?,updated_at=? WHERE id=?', (checkout_url, now(), order_id))
-        audit(c, user['id'], 'billing.checkout_created', {
-            'order_id': order_id, 'item_type': payload.item_type, 'item_code': payload.item_code,
-            'payment_method': payload.payment_method, 'provider_currency': quote['provider_currency'],
-            'base_amount_usd': quote['base_amount_usd']
-        })
-    return {
-        'order_id': order_id, 'tx_ref': tx_ref, 'checkout_url': checkout_url,
-        'amount_usd': quote['base_amount_usd'], 'provider_amount': quote['provider_amount'],
-        'provider_currency': quote['provider_currency'], 'payment_method': payload.payment_method,
-        'exchange_rate': quote['exchange_rate'],
-        'message': 'Checkout created. Credits and subscription access are granted only after server-side provider verification.'
-    }
+    return run_checkout(payload, user, db, now, audit)
 
 
-@app.post('/api/billing/flutterwave/webhook')
-async def flutterwave_webhook(request: Request):
-    secret = os.getenv('FLW_SECRET_HASH', '').strip()
-    if not secret:
-        raise HTTPException(503, 'Payment webhook secret is not configured.')
-    raw_body = await request.body()
-    signature = request.headers.get('flutterwave-signature', '').strip()
-    legacy_signature = request.headers.get('verif-hash', '').strip()
-    if signature:
-        expected_signature = base64.b64encode(
-            hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).digest()
-        ).decode('ascii')
-        valid_signature = hmac.compare_digest(signature, expected_signature)
-    else:
-        # Backward compatibility for older Flutterwave webhook configurations.
-        valid_signature = bool(legacy_signature) and hmac.compare_digest(legacy_signature, secret)
-    if not valid_signature:
-        raise HTTPException(401, 'Invalid payment webhook signature.')
-    try:
-        payload = json.loads(raw_body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HTTPException(400, 'Invalid webhook payload.')
-    if not isinstance(payload, dict):
-        raise HTTPException(400, 'Invalid webhook payload.')
-    data = payload.get('data')
-    if not isinstance(data, dict):
-        return {'status': 'ignored'}
-    transaction_id = str(data.get('id') or '').strip()
-    if not transaction_id or len(transaction_id) > 120:
-        return {'status': 'ignored'}
-    event_key = str(payload.get('id') or (transaction_id + ':' + str(payload.get('type') or payload.get('event') or 'charge.completed')))[:200]
-    with db() as c:
-        if c.execute('SELECT 1 FROM billing_webhook_events WHERE event_key=?', (event_key,)).fetchone():
-            return {'status': 'duplicate'}
-    if str(data.get('status', '')).lower() not in {'successful', 'succeeded'}:
-        with db() as c:
-            c.execute("INSERT OR IGNORE INTO billing_webhook_events(event_key,received_at,outcome) VALUES(?,?,?)", (event_key, now(), 'not_successful'))
-        return {'status': 'not_successful'}
-    tx_ref_hint = str(data.get('tx_ref') or data.get('reference') or '').strip()
-    metadata = data.get('meta') if isinstance(data.get('meta'), dict) else {}
-    order_id_hint = str(metadata.get('mcas_order_id') or '')
-    with db() as c:
-        order = c.execute('SELECT * FROM billing_orders WHERE id=?', (order_id_hint,)).fetchone() if order_id_hint else None
-        if not order and tx_ref_hint:
-            order = c.execute('SELECT * FROM billing_orders WHERE tx_ref=?', (tx_ref_hint,)).fetchone()
-    if not order:
-        return {'status': 'ignored'}
-    if order['status'] == 'paid':
-        return {'status': 'duplicate'}
-    try:
-        verified = verify_usd_transaction(transaction_id, order['tx_ref'])
-        from decimal import Decimal
-        expected_currency = str(order['provider_currency'] or order['currency'] or 'KES').upper()
-        expected_amount = Decimal(str(order['provider_amount'] if order['provider_amount'] is not None else order['amount_kes']))
-        actual_amount = Decimal(str(verified.get('amount', '0')))
-        if (str(verified.get('status', '')).lower() != 'successful'
-                or str(verified.get('tx_ref', '')) != order['tx_ref']
-                or str(verified.get('currency', '')).upper() != expected_currency
-                or not actual_amount.is_finite() or actual_amount != expected_amount):
-            raise ValueError('Verified provider payment does not exactly match the MCAS order.')
-        verified_id = str(verified.get('id') or transaction_id)
-        if transaction_id.isdigit() and verified_id != transaction_id:
-            raise ValueError('Verified provider transaction ID does not match the webhook.')
-        if order['amount_usd_cents'] is not None:
-            verified_meta = verified.get('meta') if isinstance(verified.get('meta'), dict) else {}
-            # Flutterwave may return meta=null in its verification response. tx_ref is
-            # the unique server-generated binding; validate metadata whenever supplied.
-            expected_meta = {
-                'customer_id': str(order['user_id']),
-                'item_type': str(order['item_type']),
-                'item_code': str(order['item_code']),
-                'payment_method': str(order['payment_method']),
-                'mcas_order_id': str(order['id']),
-            }
-            for key, expected in expected_meta.items():
-                if key in verified_meta:
-                    actual_val = str(verified_meta[key])
-                    if key in {'customer_id', 'mcas_order_id'}:
-                        if actual_val.replace('-', '').lower() != expected.replace('-', '').lower():
-                            raise ValueError('Verified payment metadata does not match the MCAS order.')
-                    elif actual_val != expected:
-                        raise ValueError('Verified payment metadata does not match the MCAS order.')
-        grant_verified_order(order['id'], verified_id)
-    except Exception:
-        SECURITY_LOGGER.exception('MCAS payment webhook verification failed')
-        raise HTTPException(400, 'Payment could not be verified against the MCAS order; no entitlement was granted.')
-    with db() as c:
-        c.execute('INSERT OR IGNORE INTO billing_webhook_events(event_key,received_at,outcome) VALUES(?,?,?)', (event_key, now(), 'fulfilled'))
-    return {'status': 'fulfilled'}
+@app.post('/api/billing/paystack/webhook')
+async def paystack_webhook(request: Request):
+    return await handle_paystack_webhook(request, db, now, grant_verified_order)
+
+
+@app.post('/api/billing/cyzora/webhook')
+async def cyzora_webhook(request: Request):
+    return await handle_cyzora_webhook(request, db, now, grant_verified_order)
 
 
 @app.get('/api/billing/return')
