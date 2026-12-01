@@ -67,8 +67,20 @@ function renderBilling(){
  $('billingPurchasedCredits').textContent=data.is_unlimited_admin?'Unlimited':Number(data.purchased_credits||0).toLocaleString();
  $('billingTotalCredits').textContent=data.is_unlimited_admin?'Unlimited':Number(data.total_credits||0).toLocaleString();
  $('billingPeriod').textContent=data.plan==='free'?(data.period_end?'Free allowance refreshes '+new Date(data.period_end).toLocaleDateString():'Free plan'):(data.period_end?'Paid through '+new Date(data.period_end).toLocaleDateString():'Paid plan period not active');
- const rawChoice=($('billingMethod')?.value||'cyzora:mpesa');const method=rawChoice.includes(':')?rawChoice.split(':')[1]:rawChoice;
- const methodAvailable=billingMethodAvailable(method);
+ const sel=$('billingMethod');
+ if(sel&&data.gateways){
+  const curVal=sel.value||'cyzora:mpesa';
+  const [curGw]=curVal.split(':');
+  if(data.gateways[curGw]&&!data.gateways[curGw].available){
+   const firstAvail=[...sel.options].find(o=>{const [g]=o.value.split(':');return data.gateways[g]?.available;});
+   if(firstAvail)sel.value=firstAvail.value;
+  }
+ }
+ const rawChoice=(sel?.value||'cyzora:mpesa');
+ const [selGw,method]=rawChoice.includes(':')?rawChoice.split(':'):['cyzora',rawChoice];
+ const gwAvail=data.gateways?.[selGw]?.available;
+ const methodAvailable=billingMethodAvailable(method)&&(gwAvail===undefined||gwAvail);
+ if($('billingPhone'))$('billingPhone').closest('.field')?.classList.toggle('hide',method==='card');
  const wsCur=String(state.preferences?.currency_code||data.currency||'USD').toUpperCase();
  const wsFxRate=Number(window.MCAS_FX_RATES?.[wsCur]||0);
  const price=plan=>{
