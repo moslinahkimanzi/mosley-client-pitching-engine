@@ -29,13 +29,11 @@ def amount_usd(cents: int) -> str:
     return f"{Decimal(value) / Decimal(100):.2f}"
 
 def get_usd_kes_rate() -> Decimal | None:
-    raw_rate = os.getenv("MCAS_USD_KES_RATE", "").strip()
-    raw_date = os.getenv("MCAS_USD_KES_RATE_DATE", "").strip()
-    if not raw_rate or not raw_date: return None
+    raw_rate = os.getenv("MCAS_USD_KES_RATE", "130.16").strip()
+    if not raw_rate: return None
     try:
-        rate, rate_date = Decimal(raw_rate), date.fromisoformat(raw_date)
-        age_days = (datetime.now(timezone.utc).date() - rate_date).days
-        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000") or age_days < 0 or age_days > 3:
+        rate = Decimal(raw_rate)
+        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000"):
             return None
         return rate
     except Exception:
@@ -92,7 +90,7 @@ def public_catalog() -> dict[str, Any]:
         },
         "payment_methods": {
             "mpesa": {"currency": "KES", "available": (cyzora_ready() or paystack_ready()) and has_rate, "label": "Pay by M-Pesa (KES)"},
-            "card": {"currency": "USD", "available": paystack_ready() and card_flag, "label": "Pay by Card via Paystack (USD)"},
+            "card": {"currency": "KES", "available": paystack_ready() and card_flag and has_rate, "label": "Pay by Card via Paystack (KES)"},
         },
         "mpesa_quote": ({"usd_kes_rate": str(get_usd_kes_rate()), "rate_date": os.getenv("MCAS_USD_KES_RATE_DATE", "")} if has_rate else None),
         "billing_notes": [

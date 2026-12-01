@@ -33,8 +33,8 @@ def run_checkout(payload, user, db_fn, now_fn, audit_fn):
         if not payload.phone_number or not re.fullmatch(r"\+?\d{9,15}", payload.phone_number.strip()):
             raise HTTPException(422, "Enter a valid Kenyan M-Pesa phone number (e.g. +254712345678).")
     try:
-        rate = get_usd_kes_rate() if payload.payment_method == "mpesa" else None
-        quote = usd_payment_quote(int(product["amount_usd_cents"]), payload.payment_method, rate)
+        rate = get_usd_kes_rate()
+        quote = usd_payment_quote(int(product["amount_usd_cents"]), "mpesa", rate); quote["payment_method"] = payload.payment_method
     except ValueError as exc:
         raise HTTPException(503 if payload.payment_method == "mpesa" else 422, str(exc))
     tx_ref = "MCAS-" + secrets.token_urlsafe(18)
