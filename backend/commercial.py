@@ -127,8 +127,12 @@ def initialize_paystack_checkout(*, tx_ref: str, amount: str, currency: str, pay
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "MCAS/1.5"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read(200000))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read(200000))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(400).decode("utf-8", errors="replace")
+        raise RuntimeError(f"Payment provider HTTP {exc.code}: {detail}") from exc
     if not data.get("status") or not isinstance(data.get("data"), dict):
         raise RuntimeError("Paystack did not return a checkout session.")
     return {"checkout_url": data["data"]["authorization_url"], "provider": "paystack", "mode": "redirect"}
@@ -141,8 +145,12 @@ def verify_paystack_transaction(reference: str) -> dict[str, Any]:
         headers={"Authorization": "Bearer " + key, "User-Agent": "MCAS/1.5"},
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read(200000))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read(200000))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(400).decode("utf-8", errors="replace")
+        raise RuntimeError(f"Payment provider HTTP {exc.code}: {detail}") from exc
     if not data.get("status") or not isinstance(data.get("data"), dict):
         raise RuntimeError("Paystack could not verify the transaction.")
     return data["data"]
