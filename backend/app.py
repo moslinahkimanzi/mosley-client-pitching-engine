@@ -3489,7 +3489,7 @@ def billing_status(user=Depends(current_user)):
     payment_methods['card'] = {
         'currency': card_meta.get('currency', 'USD'),
         'available': card_enabled,
-        'label': card_meta.get('label') or ('International USD card checkout via Flutterwave.' if card_enabled else 'Card checkout is currently disabled; M-Pesa checkout is active.'),
+        'label': card_meta.get('label') or ('Card checkout via Paystack.' if card_enabled else 'Card checkout is currently disabled; M-Pesa checkout is active.'),
     }
     return {
         'plan': account['plan_code'],
