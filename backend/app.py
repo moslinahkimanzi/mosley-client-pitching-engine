@@ -3484,12 +3484,27 @@ def billing_status(user=Depends(current_user)):
     configured = billing_provider_ready()
     catalog = usd_billing_catalog()
     payment_methods = dict(catalog.get('payment_methods') or {})
-    card_meta = dict(payment_methods.get('card') or {})
-    card_enabled = bool(configured) and bool(card_meta.get('available', False))
-    payment_methods['card'] = {
-        'currency': card_meta.get('currency', 'USD'),
-        'available': card_enabled,
-        'label': card_meta.get('label') or ('Card checkout via Paystack.' if card_enabled else 'Card checkout is currently disabled; M-Pesa checkout is active.'),
+    gateways = dict(catalog.get('gateways') or {})
+    return {
+        'plan': account['plan_code'],
+        'is_unlimited_admin': is_unlimited_admin,
+        'monthly_credits': int(account['monthly_credits']),
+        'purchased_credits': int(account['purchased_credits']),
+        'total_credits': int(account['monthly_credits']) + int(account['purchased_credits']),
+        'period_start': account['period_start'],
+        'period_end': account['period_end'],
+        'billing_enabled': configured,
+        'provider': 'Paystack & Cyzora' if configured else None,
+        'gateways': gateways,
+        'payment_methods': payment_methods,
+        'mpesa_quote': catalog['mpesa_quote'],
+        'currency': ws_currency,
+        'renewal_policy': 'Subscriptions last 30 days and renew only after a new customer-initiated, verified payment. Automatic recurring charges are not enabled.',
+        'plans': catalog['plans'],
+        'credit_packs': catalog['credit_packs'],
+        'credit_costs': catalog['credit_costs'],
+        'recent_orders': [dict(row) for row in orders],
+        'message': 'Paystack (Card & M-Pesa) and Cyzora (M-Pesa STK Push) are active.' if configured else 'Payments are disabled. Configure PAYSTACK_SECRET_KEY or CYZORA_SECRET_KEY and MCAS_BILLING_ENABLED=true.'
     }
     return {
         'plan': account['plan_code'],
