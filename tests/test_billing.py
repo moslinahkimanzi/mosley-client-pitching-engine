@@ -325,20 +325,39 @@ class BillingTest(unittest.TestCase):
         self.assertEqual(len(next_page.json()["items"]), 1)
         self.assertFalse(next_page.json()["has_more"])
 
-    def test_mpesa_checkout_rejects_stale_fx_rate(self):
+    def test_cyzora_mpesa_checkout_remains_kes_and_uses_cyzora_gateway(self):
         client, csrf = self._client()
         env = {
-            "MCAS_BILLING_ENABLED":"true","CYZORA_SECRET_KEY":"cyzora-test",
-            "CYZORA_WEBHOOK_SECRET":"cyzora-webhook-test",
+            "MCAS_BILLING_ENABLED":"true",
+            "CYZORA_SECRET_KEY":"cyzora-test-secret",
+            "CYZORA_WEBHOOK_SECRET":"cyzora-webhook-secret",
             "MCAS_PUBLIC_URL":"https://mcas.example.test",
-            "MCAS_USD_KES_RATE":"130.00","MCAS_USD_KES_RATE_DATE":"2020-01-01",
+            "MCAS_USD_KES_RATE":"130.00",
+            "MCAS_USD_KES_RATE_DATE":"2026-12-03",
         }
-        with patch.dict(os.environ,env):
-            response=client.post("/api/billing/checkout",
-                json={"item_type":"subscription","item_code":"starter","payment_method":"mpesa",
-                      "gateway":"cyzora","phone_number":"+254712345678"},
-                headers={"X-CSRF-Token":csrf})
-        self.assertEqual(response.status_code,503,response.text)
+        with patch.dict(os.environ, env), patch.object(
+            billing_routes, "initialize_cyzora_checkout",
+            return_value={"checkout_url":"https://checkout.cyzora.test/session","provider":"cyzora","mode":"stk_push"},
+        ) as initializer:
+            response = client.post(
+                "/api/billing/checkout",
+                json={
+                    "item_type":"subscription","item_code":"starter",
+                    "payment_method":"mpesa","gateway":"cyzora",
+                    "phone_number":"+254712345678",
+                },
+                headers={"X-CSRF-Token":csrf},
+            )
+        self.assertEqual(response.status_code,200,response.text)
+        data=response.json()
+        self.assertEqual(data["gateway"],"cyzora")
+        self.assertEqual(data["payment_method"],"mpesa")
+        self.assertEqual(data["provider_currency"],"KES")
+        self.assertEqual(data["provider_amount"],"1560")
+        initializer.assert_called_once()
+        self.assertEqual(initializer.call_args.kwargs["currency"],"KES")
+        self.assertEqual(initializer.call_args.kwargs["amount"],"1560")
+        self.assertEqual(initializer.call_args.kwargs["phone_number"],"+254712345678")
 
     def test_paystack_card_webhook_grants_subscription_after_exact_verification(self):
         client, _ = self._client()
@@ -369,7 +388,7 @@ class BillingTest(unittest.TestCase):
         self.assertEqual(account["plan_code"],"starter")
         self.assertEqual(account["monthly_credits"],100)
         self.assertEqual(order["status"],"paid")
-        self.assertEqual(order["provider_transaction_id"],"246810")
+        self.assertEqual(order["provider_transaction_id"],"paystack:246810")
 
     def test_paystack_webhook_rejects_wrong_currency_without_credit_grant(self):
         client,_=self._client()
