@@ -14,7 +14,7 @@ Paystack mobile-money checkout is not exposed in this release. The customer-faci
 - Subscription plans and prepaid credit packs are priced in USD in the server-side catalogue.
 - Paystack card checkout uses the USD catalogue price and does not require the M-Pesa FX rate.
 - Cyzora M-Pesa checkout converts the USD catalogue price to KES using MCAS_USD_KES_RATE and MCAS_USD_KES_RATE_DATE.
-- M-Pesa checkout must be blocked when the rate is missing, malformed, future-dated or older than three days. A missing M-Pesa rate must not block USD card checkout.
+- M-Pesa checkout uses the configured MCAS_USD_KES_RATE. The current implementation retains its existing fallback rate if the variable is unset; operators should set and maintain a current rate and matching MCAS_USD_KES_RATE_DATE in Render. A missing explicit rate does not block USD card checkout.
 - The server calculates amounts from the catalogue. The browser sends only a product code and payment-method choice; it cannot set the amount.
 - New orders retain the original USD catalogue amount, provider amount, provider currency, payment method and exchange-rate metadata separately.
 
