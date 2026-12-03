@@ -22,22 +22,27 @@ def run_checkout(payload, user, db_fn, now_fn, audit_fn):
     public_url = os.getenv("MCAS_PUBLIC_URL", "").strip().rstrip("/")
     if not public_url.startswith("https://"):
         raise HTTPException(503, "Secure public HTTPS MCAS_PUBLIC_URL is required.")
-    chosen = payload.gateway or ("paystack" if payload.payment_method == "card" else ("cyzora" if cyzora_ready() else "paystack"))
+    chosen = payload.gateway or ("paystack" if payload.payment_method == "card" else "cyzora")
     if chosen == "cyzora" and not cyzora_ready():
         raise HTTPException(503, "Cyzora M-Pesa gateway is not configured on the server.")
     if chosen == "paystack" and not paystack_ready():
         raise HTTPException(503, "Paystack gateway is not configured on the server.")
     if payload.payment_method == "card" and chosen != "paystack":
         raise HTTPException(422, "Card payments are processed via Paystack.")
+    if payload.payment_method == "mpesa" and chosen != "cyzora":
+        raise HTTPException(422, "M-Pesa STK Push payments are processed via Cyzora.")
+    if payload.payment_method == "card" and os.getenv("MCAS_CARD_ENABLED", "true").strip().lower() not in {"1", "true", "yes"}:
+        raise HTTPException(503, "Paystack card checkout is currently disabled.")
     if payload.payment_method == "mpesa":
         if not payload.phone_number or not re.fullmatch(r"\+?\d{9,15}", payload.phone_number.strip()):
             raise HTTPException(422, "Enter a valid Kenyan M-Pesa phone number (e.g. +254712345678).")
     try:
-        rate = get_usd_kes_rate()
-        quote = usd_payment_quote(int(product["amount_usd_cents"]), "mpesa", rate); quote["payment_method"] = payload.payment_method
+        # Card transactions stay in USD and do not use the M-Pesa FX conversion.
+        rate = get_usd_kes_rate() if payload.payment_method == "mpesa" else None
+        quote = usd_payment_quote(int(product["amount_usd_cents"]), payload.payment_method, rate)
     except ValueError as exc:
         raise HTTPException(503 if payload.payment_method == "mpesa" else 422, str(exc))
-    tx_ref = "MCAS-" + secrets.token_urlsafe(18)
+    tx_ref = "MCAS-" + secrets.token_hex(18)
     order_id, stamp = secrets.token_urlsafe(18), now_fn()
     with db_fn() as c:
         c.execute(
