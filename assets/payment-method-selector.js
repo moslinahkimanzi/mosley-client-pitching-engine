@@ -14,6 +14,7 @@
   const planCards = document.getElementById("billingPlanCards");
   const creditCards = document.getElementById("billingCreditCards");
   let billing = null;
+  let loading = false;
   let hasChosenInitialMethod = false;
 
   const money = (value) => Number(value || 0).toLocaleString(undefined, {
@@ -97,6 +98,8 @@
   selector.addEventListener("change", renderSelection);
 
   async function loadBillingConfiguration() {
+    if (loading) return;
+    loading = true;
     try {
       const response = await fetch("/api/billing/status", {
         method: "GET",
@@ -109,11 +112,17 @@
       renderSelection();
     } catch (_) {
       // Leave the existing billing view in place; the server remains authoritative.
+    } finally {
+      loading = false;
     }
   }
 
-  // The main application populates these cards asynchronously after authentication.
-  const observer = new MutationObserver(renderSelection);
+  // The public landing screen may load before authentication. Retry after the main
+  // application populates the billing cards on a successful login.
+  const observer = new MutationObserver(() => {
+    if (!billing && !loading) loadBillingConfiguration();
+    else renderSelection();
+  });
   if (planCards) observer.observe(planCards, { childList: true, subtree: true });
   if (creditCards) observer.observe(creditCards, { childList: true, subtree: true });
 
