@@ -2,7 +2,7 @@ name: PostgreSQL Test Suite
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'release/v1.0' ]
   pull_request:
 
 jobs:
