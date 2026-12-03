@@ -86,17 +86,17 @@ def public_catalog() -> dict[str, Any]:
         "currency": "USD", "plans": present(PLANS), "credit_packs": present(CREDIT_PACKS), "credit_costs": CREDIT_COSTS,
         "gateways": {
             "cyzora": {"available": cyzora_ready() and has_rate, "label": "Cyzora (M-Pesa STK Push)"},
-            "paystack": {"available": paystack_ready(), "label": "Paystack (Card & M-Pesa)"},
+            "paystack": {"available": paystack_ready(), "label": "Paystack (Card)"},
         },
         "payment_methods": {
-            "mpesa": {"currency": "KES", "available": (cyzora_ready() or paystack_ready()) and has_rate, "label": "Pay by M-Pesa (KES)"},
-            "card": {"currency": "KES", "available": paystack_ready() and card_flag and has_rate, "label": "Pay by Card via Paystack (KES)"},
+            "mpesa": {"currency": "KES", "available": cyzora_ready() and has_rate, "label": "Pay by Cyzora M-Pesa (KES)"},
+            "card": {"currency": "USD", "available": paystack_ready() and card_flag, "label": "Pay by Card via Paystack (USD)"},
         },
         "mpesa_quote": ({"usd_kes_rate": str(get_usd_kes_rate()), "rate_date": os.getenv("MCAS_USD_KES_RATE_DATE", "")} if has_rate else None),
         "billing_notes": [
             "All plans and credit packs are priced in USD.",
             "Cyzora sends a direct M-Pesa STK Push prompt to your Kenyan phone in KES.",
-            "Paystack supports cards (USD) and M-Pesa / mobile money (KES).",
+            "Paystack card checkout is charged in USD.",
             "Subscriptions renew for 30 days after verified webhook confirmation.",
         ],
     }
@@ -117,7 +117,7 @@ def initialize_paystack_checkout(*, tx_ref: str, amount: str, currency: str, pay
     payload = {
         "email": email, "amount": subunit, "currency": currency, "reference": tx_ref,
         "callback_url": redirect_url or (public_url + "/?billing=return"),
-        "channels": ["mobile_money"] if payment_method == "mpesa" else ["card", "apple_pay"],
+        "channels": ["card"],
         "metadata": {"customer_id": customer_id, "item_type": item_type, "item_code": item_code,
                      "payment_method": payment_method, **({"mcas_order_id": order_id} if order_id else {})},
     }
