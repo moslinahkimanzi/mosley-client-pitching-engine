@@ -35,6 +35,8 @@ jobs:
           node-version: "22"
       - run: pip install -r requirements.txt
       - run: python -m compileall -q backend tests
+      - run: alembic upgrade head
       - run: python -m unittest discover -s tests -v
       - run: node --check assets/app.js
+      - run: node --check assets/payment-method-selector.js
       - run: pip install pip-audit && pip-audit -r requirements.txt
