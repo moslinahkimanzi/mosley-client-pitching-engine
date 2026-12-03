@@ -22,7 +22,7 @@ def privacy_policy():
     return _page("Privacy Policy", "Kenya Data Protection Act (2019) & GDPR Compliant", f"""
 <p><strong>{OPERATOR}</strong> ("MCAS") complies with the <strong>Kenya Data Protection Act, 2019</strong> (Office of the Data Protection Commissioner — ODPC) and international privacy standards including the EU/UK GDPR.</p>
 <h2>1. Data We Collect</h2><ul><li><strong>Account Data:</strong> Name, email address, password hash, Google OAuth identifier, and session tokens.</li>
-<li><strong>Billing Metadata:</strong> Plan tier, credit ledger entries, currency (USD/KES), payment method, and Flutterwave references. Raw card numbers and M-Pesa PINs are never stored on MCAS servers.</li>
+<li><strong>Billing Metadata:</strong> Plan tier, credit ledger entries, currency (USD/KES), payment method, and payment-provider transaction references. Raw card numbers and M-Pesa PINs are never stored on MCAS servers.</li>
 <li><strong>Workspace Records:</strong> Business leads, public contact links, website audit reports, and drafts scoped strictly to your tenant <code>user_id</code>.</li></ul>
 <h2>2. Security &amp; Your Rights</h2><p>All data is encrypted in transit (HTTPS/TLS), isolated per tenant, and backed up daily. We never sell user or prospect data. To access, export, or delete your account and workspace records, email <a href="mailto:{EMAIL}">{EMAIL}</a>.</p>""")
 
@@ -31,9 +31,9 @@ def terms_of_service():
     return _page("Terms of Service", "Subscriptions, Credit Ledger & Acceptable Use", f"""
 <p>These Terms govern your use of <strong>{OPERATOR}</strong> under the laws of the <strong>Republic of Kenya</strong>.</p>
 <h2>1. Acceptable Use</h2><p>MCAS provides B2B prospect research, bounded static website audits, and outreach drafting. You agree to comply with applicable anti-spam and data protection laws and not use MCAS to probe private networks or misrepresent static HTML observations as penetration tests.</p>
-<h2>2. Subscriptions, Credits &amp; Refunds</h2><ul><li>Plans and credit packs are priced in USD, with real-time KES conversion displayed before M-Pesa checkout via Flutterwave.</li>
+<h2>2. Subscriptions, Credits &amp; Refunds</h2><ul><li>Plans and credit packs are priced in USD. Paystack processes card checkout in USD; Cyzora processes Kenyan M-Pesa STK Push payments in KES using the displayed conversion rate.</li>
 <li>Monthly subscriptions last 30 days and renew only upon customer-initiated payment (no silent recurring M-Pesa debits).</li>
-<li>Failed asynchronous jobs automatically refund reserved credits to your ledger. Duplicate payment charges verified with Flutterwave are refunded upon request to <a href="mailto:{EMAIL}">{EMAIL}</a>.</li></ul>""")
+<li>Failed asynchronous jobs automatically refund reserved credits to your ledger. Duplicate payment charges confirmed in the applicable provider transaction records are reviewed for refund upon request to <a href="mailto:{EMAIL}">{EMAIL}</a>.</li></ul>""")
 
 @router.get("/data-processing", response_class=HTMLResponse)
 def data_processing_agreement():
