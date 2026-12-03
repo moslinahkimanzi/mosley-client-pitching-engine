@@ -86,7 +86,7 @@ def public_catalog() -> dict[str, Any]:
         "currency": "USD", "plans": present(PLANS), "credit_packs": present(CREDIT_PACKS), "credit_costs": CREDIT_COSTS,
         "gateways": {
             "cyzora": {"available": cyzora_ready() and has_rate, "label": "Cyzora (M-Pesa STK Push)"},
-            "paystack": {"available": paystack_ready(), "label": "Paystack (Card)"},
+            "paystack": {"available": paystack_ready() and card_flag, "label": "Paystack (Card)"},
         },
         "payment_methods": {
             "mpesa": {"currency": "KES", "available": cyzora_ready() and has_rate, "label": "Pay by Cyzora M-Pesa (KES)"},
