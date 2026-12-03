@@ -97,7 +97,7 @@ def public_catalog() -> dict[str, Any]:
             "All plans and credit packs are priced in USD.",
             "Cyzora sends a direct M-Pesa STK Push prompt to your Kenyan phone in KES.",
             "Paystack card checkout is charged in USD.",
-            "Subscriptions renew for 30 days after verified webhook confirmation.",
+            "Subscriptions last 30 days; renewals require a new customer-initiated verified payment. Automatic recurring charges are not enabled.",
         ],
     }
 
