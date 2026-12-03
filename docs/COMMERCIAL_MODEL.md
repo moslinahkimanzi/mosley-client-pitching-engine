@@ -29,12 +29,12 @@ The ledger is the record of credit grants and deductions. Monthly credits are co
 ## Currency and payment behaviour
 
 - All new plan and top-up list prices are denominated in USD.
-- Card checkout sends the USD price to Flutterwave in USD.
+- Card checkout sends the USD price to Paystack in USD.
 - Kenyan M-Pesa checkout is sent in KES. MCAS converts the USD list price using `MCAS_USD_KES_RATE` and `MCAS_USD_KES_RATE_DATE`.
 - The M-Pesa rate is operator-maintained, displayed with its date, and rejected if it is missing, future-dated, invalid or older than three days. This is not a live FX feed. The operator must update the rate from a reliable source and record the date.
 - The server stores a pending order before creating checkout. A browser redirect never grants credits or plan access.
-- The webhook validates Flutterwave's HMAC-SHA256 `flutterwave-signature` against the raw request body. The older `verif-hash` header is accepted only for backward compatibility.
-- MCAS independently verifies the transaction with Flutterwave and checks successful status, the server-generated transaction reference, exact expected currency and exact expected amount. Metadata is checked when the provider includes it; transaction metadata may be null in Flutterwave's verification response.
+- The Paystack webhook validates the raw request body using the `x-paystack-signature` HMAC-SHA512 header and PAYSTACK_SECRET_KEY.
+- MCAS independently verifies the transaction with Paystack and checks successful status, the server-generated reference, exact USD currency and exact expected amount before granting value.
 - A payment is applied once. Provider transaction IDs are unique, order state is checked transactionally, and credit changes are written to the credit ledger.
 - Paid plans provide a 30-day period. Renewal is customer-initiated; automatic recurring card or M-Pesa debits are not enabled.
 - An overpayment or mismatched payment is not silently converted into credits. It remains unresolved for manual reconciliation/refund.
@@ -53,10 +53,10 @@ This is a target scenario, not a forecast or guarantee. It excludes payment fees
 ## Launch and settlement prerequisites
 
 1. Keep `MCAS_BILLING_ENABLED=false` until test-mode card and M-Pesa flows have passed.
-2. Configure test/live `FLW_SECRET_KEY`, a strong `FLW_SECRET_HASH`, and a public HTTPS `MCAS_PUBLIC_URL` only in the server secret manager. Never commit real credentials.
-3. Configure the Flutterwave webhook URL as `https://YOUR_PUBLIC_HOST/api/billing/flutterwave/webhook` and enable webhook retries.
+2. Configure PAYSTACK_SECRET_KEY, MCAS_CARD_ENABLED=true and a public HTTPS MCAS_PUBLIC_URL only in the Render environment or server secret manager. Keep CYZORA_SECRET_KEY and CYZORA_WEBHOOK_SECRET for the existing M-Pesa route. Never commit real credentials.
+3. Configure Paystack webhook URL https://YOUR_PUBLIC_HOST/api/billing/paystack/webhook and Cyzora webhook URL https://YOUR_PUBLIC_HOST/api/billing/cyzora/webhook in their respective dashboards.
 4. Test successful, failed, delayed, duplicate, wrong-reference, wrong-currency, wrong-amount, abandoned and refund/dispute scenarios.
-5. Complete provider KYC and confirm the approved bank/M-Pesa settlement destination and settlement currency with Flutterwave. USD customer pricing does not guarantee USD bank settlement.
+5. Complete provider KYC and confirm the approved bank/M-Pesa settlement destination and settlement currency with Paystack or Cyzora. USD customer pricing does not guarantee USD bank settlement.
 6. Reconcile provider statements against MCAS orders and the credit ledger. Add refund, cancellation, tax/invoice, dispute and customer-support procedures before public launch.
 7. Before scaling beyond a small pilot, move from SQLite to managed PostgreSQL, use a durable job queue, centralised rate limiting, monitoring, tested backups and an independent security review.
 
