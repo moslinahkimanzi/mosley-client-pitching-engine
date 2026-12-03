@@ -56,7 +56,7 @@ async function initGoogleSignIn(){
 $('logoutBtn').addEventListener('click',async()=>{try{await api('/api/auth/logout',{method:'POST'});state.user=null;await refreshCsrf();showAuth();}catch(e){toast(e.message,true);}});
 async function boot(){try{await refreshCsrf();state.user=await api('/api/auth/me');showApp();await loadAll();}catch(e){showAuth();}}
 async function loadAll(){try{const values=await Promise.all([api('/api/leads'),api('/api/drafts'),api('/api/followups'),api('/api/proposals'),api('/api/metrics'),api('/api/integrations/gmail/status'),api('/api/billing/status'),api('/api/integrations/status'),api('/api/auth/me'),api('/api/updates'),api('/api/feedback'),api('/api/onboarding'),api('/api/workspace/preferences'),api('/api/regions')]);[state.leads,state.drafts,state.followups,state.proposals,state.metrics,state.gmail,state.billing,state.config,state.user,state.updates,state.feedback,state.onboarding,state.preferences,state.regions]=values;$('settingsNavGroup').classList.toggle('hide',!state.user.is_admin);if(state.preferences.timezone==='auto'){const detected=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';state.preferences.timezone=detected;try{state.preferences=await api('/api/workspace/preferences',{method:'PUT',body:JSON.stringify(state.preferences)});}catch{}}applyTheme(state.preferences.theme);applyLanguage(state.preferences.language_code);$('researchRegionalNote').textContent='Searching in '+countryDisplay(state.preferences.country_code)+' ('+state.preferences.country_code+') using '+state.preferences.language_code.toUpperCase()+'. Change this under My workspace.';renderAll();renderUpdates();renderMyFeedback();$('searchBadge').textContent=state.config.web_search_configured?'Connected':'Needs API key';$('searchBadge').className='badge '+(state.config.web_search_configured?'green':'amber');$('aiBadge').textContent=state.config.ai_configured?'Connected':'Optional';$('aiBadge').className='badge '+(state.config.ai_configured?'green':'amber');$('researchConfig').textContent=state.config.web_search_configured?'Configured':'Set SERPER_API_KEY in .env and restart MCAS';$('aiConfig').textContent=state.config.ai_configured?'Configured':'Set AI_API_KEY in .env and restart MCAS';$('gmailBadge').textContent=state.gmail.connected?'Connected':state.gmail.configured?'Ready to connect':'Not configured';$('gmailDetails').textContent=state.gmail.capability||'Gmail drafts only.';$('gmailConnect').disabled=!state.gmail.configured||state.gmail.connected;$('gmailDisconnect').disabled=!state.gmail.connected;$('billingStatus').textContent=state.billing.message;const returnedOrder=new URLSearchParams(location.search).get('payment_return');if(returnedOrder){try{const returned=await api('/api/billing/return?order_id='+encodeURIComponent(returnedOrder));state.billing=await api('/api/billing/status');renderBilling();note('billingNotice',returned.message);history.replaceState({},'',location.pathname);}catch(error){note('billingNotice',error.message,true);}}}catch(e){toast(e.message,true);}}
-function billingMethodAvailable(method){const data=state.billing;return !!(data?.billing_enabled && (data?.payment_methods?.[method]?.available || method==='card'));}
+function billingMethodAvailable(method){const data=state.billing;return !!(data?.billing_enabled && data?.payment_methods?.[method]?.available);}
 function renderBilling(){
  const data=state.billing;if(!data)return;
  $('billingPlan').textContent=data.plan==='free'?'Free':((data.plans?.[data.plan]?.name)||data.plan||'Free');
@@ -76,7 +76,8 @@ function renderBilling(){
   const cents=Number(plan.amount_usd_cents||0);
   const usdVal=cents/100;
   const usd='USD '+usdVal.toFixed(2);
-  const rate=Number(data.mpesa_quote?.usd_kes_rate||129);
+  const rate=Number(data.mpesa_quote?.usd_kes_rate||0);
+  if(method==='card') return usd;
   if(wsCur==='KES'&&rate>0) return 'KES '+Math.round(usdVal*rate).toLocaleString()+' ('+usd+')';
   if(wsCur!=='USD'&&wsFxRate>0){
    const localVal=(usdVal*wsFxRate).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -166,8 +167,7 @@ async function refreshBillingStatus(){
  catch(error){note('billingNotice',error.message,true);}
 }
 $('refreshBillingBtn').addEventListener('click',refreshBillingStatus);
-$('billingMethod').value='mpesa';
-$('billingMethod').addEventListener('change',()=>{ $('billingMethod').value='mpesa';renderBilling(); });
+$('billingMethod').addEventListener('change',renderBilling);
 
 function renderAll(){renderMetrics();renderLeads();renderDrafts();renderFollowups();renderProposals();renderSelects();renderUpdates();renderMyFeedback();renderOnboarding();renderBilling();}
 const regionalPriceDefaults={KE:1,US:2.4,CA:2.1,GB:2.15,AU:2.1,NZ:1.85,DE:2,FR:1.95,IE:2,NL:2,CH:2.5,SG:1.9,AE:1.85,ZA:1.25,NG:0.9,GH:0.85,IN:0.8,PK:0.7,PH:0.85,BR:1.1,MX:1.05,JP:2,KR:1.8};
