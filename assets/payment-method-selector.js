@@ -32,8 +32,8 @@
 
   function chooseInitialMethod() {
     const candidates = [
-      "paystack:card",
       "cyzora:mpesa",
+      "paystack:card",
       "paystack:mpesa"
     ];
     const selected = candidates.find(value => methodState(value).available);
@@ -50,14 +50,16 @@
       if (!metric) return;
       const usdValue = Number(product.amount_usd_cents || 0) / 100;
       const usd = "USD " + money(usdValue);
+      let display;
       if (method === "card") {
-        metric.textContent = usd + (container === planCards ? " / 30 days" : "");
+        display = usd + (container === planCards ? " / 30 days" : "");
       } else if (rate > 0) {
         const kes = Math.round(usdValue * rate).toLocaleString();
-        metric.textContent = "KES " + kes + " (" + usd + ")" + (container === planCards ? " / 30 days" : "");
+        display = "KES " + kes + " (" + usd + ")" + (container === planCards ? " / 30 days" : "");
       } else {
-        metric.textContent = usd + " · M-Pesa unavailable until the dated exchange rate is configured";
+        display = usd + " · M-Pesa unavailable until the dated exchange rate is configured";
       }
+      if (metric.textContent !== display) metric.textContent = display;
     });
   }
 
