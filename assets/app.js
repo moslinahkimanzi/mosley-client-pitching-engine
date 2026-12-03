@@ -93,7 +93,7 @@ function renderBilling(){
  }).join('')||'<div class="empty">No payment orders yet.</div>';
  const quote=data.mpesa_quote;
  const quoteText=quote?'M-Pesa reference rate: 1 USD = '+esc(quote.usd_kes_rate)+' KES (dated '+esc(quote.rate_date)+').':'M-Pesa is unavailable until a current, dated USD/KES rate is configured.';
- const noteText=quoteText+' Choose Cyzora for instant M-Pesa STK Push or Paystack for Card & M-Pesa checkout.';
+ const noteText=quoteText+' Choose Cyzora for M-Pesa STK Push or Paystack for card checkout in USD.';
  if($('billingPriceNote'))$('billingPriceNote').textContent=noteText;
  if($('billingStatus'))$('billingStatus').textContent=(data.message||'')+' '+quoteText;
  document.querySelectorAll('[data-billing-type]').forEach(button=>{button.disabled=!methodAvailable;});
