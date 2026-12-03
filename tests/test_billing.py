@@ -274,6 +274,26 @@ class BillingTest(unittest.TestCase):
         self.assertTrue(data["gateways"]["paystack"]["available"])
         self.assertFalse(data["payment_methods"]["mpesa"]["available"])
 
+    def test_paystack_gateway_is_hidden_when_card_feature_flag_is_disabled(self):
+        client, _ = self._client()
+        env = {
+            "MCAS_BILLING_ENABLED":"true",
+            "PAYSTACK_SECRET_KEY":"sk_test_checkout",
+            "MCAS_PUBLIC_URL":"https://mcas.example.test",
+            "MCAS_CARD_ENABLED":"false",
+            "CYZORA_SECRET_KEY":"",
+            "CYZORA_WEBHOOK_SECRET":"",
+            "MCAS_USD_KES_RATE":"",
+            "MCAS_USD_KES_RATE_DATE":"",
+        }
+        with patch.dict(os.environ,env):
+            response=client.get("/api/billing/status")
+        self.assertEqual(response.status_code,200,response.text)
+        data=response.json()
+        self.assertFalse(data["gateways"]["paystack"]["available"])
+        self.assertFalse(data["payment_methods"]["card"]["available"])
+        self.assertFalse(data["billing_enabled"])
+
     def test_credit_history_reports_ledger_deltas_and_usage_totals(self):
         client, _ = self._client()
         user_id = client.get("/api/auth/me").json()["id"]
