@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hmac
-import os
 import secrets
 from typing import Any
 
@@ -146,9 +144,3 @@ async def refund_credits_pg(c: Tx, job_id: str, failure_reason: str) -> bool:
     )
     return True
 
-
-def verify_flutterwave_signature(header_hash: str | None) -> bool:
-    secret = os.environ.get("FLUTTERWAVE_SECRET_HASH", "")
-    if not secret or not header_hash:
-        return False
-    return hmac.compare_digest(secret.strip(), header_hash.strip())
