@@ -3481,10 +3481,21 @@ def billing_status(user=Depends(current_user)):
             'SELECT id,item_type,item_code,amount_kes,currency,status,created_at,amount_usd_cents,provider_amount,provider_currency,payment_method,exchange_rate FROM billing_orders WHERE user_id=? ORDER BY created_at DESC LIMIT 10',
             (user['id'],)
         ).fetchall()
-    configured = billing_provider_ready()
     catalog = usd_billing_catalog()
-    payment_methods = dict(catalog.get('payment_methods') or {})
     gateways = dict(catalog.get('gateways') or {})
+    payment_methods = dict(catalog.get('payment_methods') or {})
+    active_gateways = [
+        name for key, name in (
+            ('paystack', 'Paystack (Card)'),
+            ('cyzora', 'Cyzora (M-Pesa)'),
+        ) if bool((gateways.get(key) or {}).get('available'))
+    ]
+    configured = bool(active_gateways)
+    status_message = (
+        'Active payment methods: ' + ' and '.join(active_gateways) + '.'
+        if configured else
+        'Payments are disabled. Configure the provider credentials, MCAS_PUBLIC_URL and MCAS_BILLING_ENABLED on the server.'
+    )
     return {
         'plan': account['plan_code'],
         'is_unlimited_admin': is_unlimited_admin,
@@ -3494,38 +3505,17 @@ def billing_status(user=Depends(current_user)):
         'period_start': account['period_start'],
         'period_end': account['period_end'],
         'billing_enabled': configured,
-        'provider': 'Paystack & Cyzora' if configured else None,
+        'provider': ' & '.join(active_gateways) if active_gateways else None,
         'gateways': gateways,
         'payment_methods': payment_methods,
-        'mpesa_quote': catalog['mpesa_quote'],
+        'mpesa_quote': catalog.get('mpesa_quote'),
         'currency': ws_currency,
         'renewal_policy': 'Subscriptions last 30 days and renew only after a new customer-initiated, verified payment. Automatic recurring charges are not enabled.',
         'plans': catalog['plans'],
         'credit_packs': catalog['credit_packs'],
         'credit_costs': catalog['credit_costs'],
         'recent_orders': [dict(row) for row in orders],
-        'message': 'Paystack (Card & M-Pesa) and Cyzora (M-Pesa STK Push) are active.' if configured else 'Payments are disabled. Configure PAYSTACK_SECRET_KEY or CYZORA_SECRET_KEY and MCAS_BILLING_ENABLED=true.'
-    }
-    return {
-        'plan': account['plan_code'],
-        'is_unlimited_admin': is_unlimited_admin,
-        'monthly_credits': int(account['monthly_credits']),
-        'purchased_credits': int(account['purchased_credits']),
-        'total_credits': int(account['monthly_credits']) + int(account['purchased_credits']),
-        'period_start': account['period_start'],
-        'period_end': account['period_end'],
-        'billing_enabled': configured,
-        'provider': 'Cyzora & Paystack' if configured else None,
-        'gateways': catalog.get('gateways', {}),
-        'payment_methods': payment_methods,
-        'mpesa_quote': catalog['mpesa_quote'],
-        'currency': ws_currency,
-        'renewal_policy': 'Subscriptions last 30 days and renew only after a new customer-initiated, verified payment. Automatic recurring charges are not enabled.',
-        'plans': catalog['plans'],
-        'credit_packs': catalog['credit_packs'],
-        'credit_costs': catalog['credit_costs'],
-        'recent_orders': [dict(row) for row in orders],
-        'message': 'Cyzora & Paystack payment gateways are active. Choose M-Pesa STK Push or Card checkout above.' if configured else 'Payments are disabled. Configure the provider, HTTPS public URL and explicit MCAS_BILLING_ENABLED=true only after sandbox testing and merchant approval.'
+        'message': status_message,
     }
 
 
